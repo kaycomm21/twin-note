@@ -1,0 +1,20 @@
+rules_version = '2';
+// 사진·영상: 가족 구성원만 읽고 쓰기. 50MB 이하 이미지·영상만. 공개 읽기 없음.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /families/{fid}/media/{file} {
+      function isMember() {
+        return request.auth != null
+          && request.auth.uid in firestore.get(/databases/(default)/documents/families/$(fid)).data.memberUids;
+      }
+      allow read: if isMember();
+      allow create, update: if isMember()
+        && request.resource.size < 50 * 1024 * 1024
+        && request.resource.contentType.matches('(image|video)/.*');
+      allow delete: if isMember();
+    }
+    match /{all=**} {
+      allow read, write: if false;
+    }
+  }
+}

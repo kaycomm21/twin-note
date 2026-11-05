@@ -1,0 +1,12 @@
+node_modules
+dist
+dev-dist
+# Firebase 설정값·키 — 절대 커밋하지 않음
+.env
+.env.*
+!.env.example
+*-firebase-adminsdk-*.json
+serviceAccount*.json
+.firebase/
+firebase-debug.log
+firestore-debug.log

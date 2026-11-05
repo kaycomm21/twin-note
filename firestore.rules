@@ -1,0 +1,50 @@
+rules_version = '2';
+// 쌍둥이 성장노트 보안 규칙
+// - families/{fid} 와 그 아래 기록은 memberUids 에 있는 가족만 읽고 쓴다.
+// - 새 가족은 초대 비밀값(joinSecret == inviteSecret)을 알 때만, 자기 자신만 추가하며 합류할 수 있다.
+// - 그 밖의 모든 경로는 막는다.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function fam(fid) { return get(/databases/$(database)/documents/families/$(fid)).data; }
+    function isMember(fid) { return signedIn() && request.auth.uid in fam(fid).memberUids; }
+
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid
+        && (request.resource == null || request.resource.data.keys().hasOnly(['familyId']));
+    }
+
+    match /families/{fid} {
+      allow read: if signedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if signedIn()
+        && request.resource.data.memberUids == [request.auth.uid]
+        && request.resource.data.inviteSecret is string
+        && request.resource.data.inviteSecret.size() >= 32;
+
+      // 가족 구성원: 설정 등은 바꿀 수 있지만 구성원 목록·초대 비밀값은 못 바꿈
+      allow update: if signedIn() && (
+        (
+          request.auth.uid in resource.data.memberUids
+          && request.resource.data.memberUids == resource.data.memberUids
+          && request.resource.data.inviteSecret == resource.data.inviteSecret
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['settings', 'members'])
+          && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([request.auth.uid])
+        ) || (
+          // 초대 링크로 합류: 비밀값 일치 + 자기 uid 하나만 추가 + 자기 이름만 추가 + 최대 4명
+          !(request.auth.uid in resource.data.memberUids)
+          && resource.data.memberUids.size() < 4
+          && request.resource.data.joinSecret == resource.data.inviteSecret
+          && request.resource.data.memberUids == resource.data.memberUids.concat([request.auth.uid])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'members', 'joinSecret'])
+          && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([request.auth.uid])
+        )
+      );
+      allow delete: if false;
+
+      match /{col}/{docId} {
+        allow read, write: if col in ['children', 'records', 'growth', 'milestones', 'checkups'] && isMember(fid);
+      }
+    }
+  }
+}
