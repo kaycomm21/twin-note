@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CheckupEntry, Child, Family, GrowthEntry, MilestoneEntry, RecordItem } from '../types';
 import type { Store } from './store';
+import { validRecord } from '../lib/records';
 
 export interface ToastMsg {
   text: string;
@@ -47,7 +48,8 @@ export function DataProvider({ store, children, onToast }: { store: Store; child
         setKids([...v].sort((a, b) => a.order - b.order));
         setReady(true);
       }),
-      store.subscribe<RecordItem>('records', setRecords, { field: 'at', from: since.current }),
+      // 모양이 깨진 기록(잘못된 백업 등)은 화면에서 뺀다 — 하나 때문에 앱 전체가 멈추지 않게
+      store.subscribe<RecordItem>('records', (v) => setRecords(v.filter(validRecord)), { field: 'at', from: since.current }),
       store.subscribe<GrowthEntry>('growth', setGrowth),
       store.subscribe<MilestoneEntry>('milestones', setMilestones),
       store.subscribe<CheckupEntry>('checkups', setCheckups),

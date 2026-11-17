@@ -22,9 +22,9 @@ const config = {
 
 export const firebaseEnabled = Boolean(config.apiKey && config.projectId && config.appId);
 /**
- * 사진·영상 첨부 기능 스위치. 2026-11-05 사용자 결정: Spark(무료) 유지 → 사진 첨부 끔.
- * (Cloud Storage for Firebase 는 2026-02-03 부터 Blaze 요금제 필요)
- * 다시 켜려면: Blaze 전환 + Storage 시작 → 이 값을 true → .env.local 에 VITE_FIREBASE_STORAGE_BUCKET → npm run deploy:storage-rules
+ * 사진·영상 첨부 기능 스위치. 2026-11-05 사용자 결정: 사진 첨부 끔 (요청이 있을 때만 켠다).
+ * 다시 켜려면: Firebase 콘솔에서 Storage 시작 → 이 값을 true → GitHub secret VITE_FIREBASE_STORAGE_BUCKET 추가
+ * + 워크플로 env 에 한 줄 추가 → storage.rules 를 콘솔에 게시
  */
 export const MEDIA_FEATURE = false;
 export const storageEnabled = MEDIA_FEATURE && firebaseEnabled && Boolean(config.storageBucket);

@@ -81,8 +81,12 @@ export class LocalStore implements Store {
     };
     window.addEventListener('storage', (e) => {
       if (e.key === LKEY && e.newValue) {
-        this.db = JSON.parse(e.newValue);
-        this.emitAll();
+        try {
+          this.db = JSON.parse(e.newValue);
+          this.emitAll();
+        } catch {
+          /* 다른 탭이 쓴 값이 깨져 있으면 무시 */
+        }
       }
     });
   }

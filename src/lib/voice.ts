@@ -11,26 +11,29 @@ export interface VoiceGuess {
   note: string;
 }
 
+/** "열"은 열심히·열었어 같은 말에도 들어 있어서, 열이 난다는 뜻일 때만 잡는다 */
+const FEVER = /(고열|미열|체온|열감|열이? ?(?:나|났|있|올|내|떨|\d)|열$|\d ?도)/;
+
 const RULES: { type: RecordType; words: RegExp; value?: (t: string) => string | undefined }[] = [
   { type: 'med', words: /(약 ?(먹|줬|복용|발랐|바름)|해열제|시럽|항생제|연고|투약)/ },
   {
     type: 'symptom',
-    words: /(열|기침|콧물|토했|구토|설사|아파|증상|발진)/,
-    value: (t) => (/(열)/.test(t) ? '열' : /기침/.test(t) ? '기침' : /콧물/.test(t) ? '콧물' : /(토|구토)/.test(t) ? '구토' : /설사/.test(t) ? '설사' : undefined),
+    words: new RegExp(`(${FEVER.source}|기침|콧물|토했|구토|설사|아파|아프|증상|발진)`),
+    value: (t) => (FEVER.test(t) ? '열' : /기침/.test(t) ? '기침' : /콧물/.test(t) ? '콧물' : /(토했|구토)/.test(t) ? '구토' : /설사/.test(t) ? '설사' : undefined),
   },
   {
     type: 'sleep',
-    words: /(잠|잤|자요|자기|재웠|재움|낮잠|밤잠|깼|깸|일어났|기상)/,
+    words: /(잠(?!깐|시|바|옷|금)|잤|자요|자기|재웠|재움|깼|깸|일어났|기상)/,
   },
   {
     type: 'diaper',
-    words: /(똥|대변|소변|쉬|기저귀|배변|응가)/,
-    value: (t) => (/(똥|대변|응가)/.test(t) && /(소변|쉬)/.test(t) ? '둘 다' : /(똥|대변|응가)/.test(t) ? '대변' : '소변'),
+    words: /(똥|대변|소변|쉬(?!었|는|고|어|운|워)|기저귀|배변|응가)/,
+    value: (t) => (/(똥|대변|응가)/.test(t) && /(소변|쉬(?!었|는|고|어|운|워))/.test(t) ? '둘 다' : /(똥|대변|응가)/.test(t) ? '대변' : '소변'),
   },
   {
     type: 'meal',
     words: /(먹|식사|밥|우유|간식|아침|점심|저녁|이유식)/,
-    value: (t) => (/(안 ?먹|거부)/.test(t) ? '안 먹음' : /(잘 ?먹|다 ?먹|많이)/.test(t) ? '잘 먹음' : /(조금|반)/.test(t) ? '조금' : undefined),
+    value: (t) => (/(안 ?먹|거부)/.test(t) ? '안 먹음' : /(잘 ?먹|다 ?먹|많이)/.test(t) ? '잘 먹음' : /(조금|반만|반 ?정도|절반)/.test(t) ? '조금' : undefined),
   },
   {
     type: 'mood',
@@ -50,8 +53,9 @@ export function parseVoice(text: string, children: { id: string; name: string }[
   const v = rule?.value?.(t);
   if (v) g.value = v;
   if (type === 'sleep') g.sleepAction = /(깼|깸|일어났|기상)/.test(t) ? 'end' : 'start';
-  const temp = t.match(/(3[5-9]|4[0-2])(?:[.점] ?(\d))?\s*도/);
-  if (temp && (type === 'symptom' || type === 'med')) g.temp = Number(`${temp[1]}.${temp[2] ?? 0}`);
+  // "38.5도", "38점 5도", "38도 5부", "체온 38.5" 를 모두 읽는다
+  const temp = t.match(/(3[5-9]|4[0-2])(?:[.점] ?(\d))?\s*도(?: ?(\d) ?부)?/) ?? t.match(/(3[5-9]|4[0-2])[.점] ?(\d)/);
+  if (temp && (type === 'symptom' || type === 'med')) g.temp = Number(`${temp[1]}.${temp[2] ?? temp[3] ?? 0}`);
   return g;
 }
 

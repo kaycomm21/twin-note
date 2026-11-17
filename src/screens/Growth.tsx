@@ -16,6 +16,8 @@ import { Disclaimer, Icon, Seg, Sheet, Switch, Top } from '../components/ui';
 import type { Child, GrowthEntry } from '../types';
 
 const IND: Indicator[] = ['height', 'weight', 'head', 'bmi'];
+/** 입력 실수(칸을 바꿔 적음, 0 하나 더 누름)를 걸러내는 넉넉한 범위 — 0~6세 */
+const RANGE = { height_cm: [30, 150], weight_kg: [1, 60], head_cm: [25, 65] } as const;
 
 export function valueOf(g: GrowthEntry, ind: Indicator): number | null {
   if (ind === 'height') return g.height_cm ?? null;
@@ -265,11 +267,15 @@ function GrowthSheet({ entry, defaultChild, onClose }: { entry: GrowthEntry | nu
   const child = kids.find((k) => k.id === childId)!;
   const num = (s: string) => (s.trim() ? Number(s.replace(',', '.')) : null);
   const vals = { date, height_cm: num(h), weight_kg: num(w), head_cm: num(hc) };
+  const outOfRange = (Object.keys(RANGE) as (keyof typeof RANGE)[]).some((k) => {
+    const v = vals[k];
+    return v !== null && !(v >= RANGE[k][0] && v <= RANGE[k][1]);
+  });
   const valid =
     child &&
     date >= child.birth &&
     (vals.height_cm || vals.weight_kg || vals.head_cm) &&
-    [vals.height_cm, vals.weight_kg, vals.head_cm].every((v) => v === null || (v > 0 && v < 250));
+    !outOfRange;
   const preview = valid ? computeGrowth(child, vals) : null;
   const age = child ? ageParts(child.birth, date) : null;
 
@@ -315,6 +321,11 @@ function GrowthSheet({ entry, defaultChild, onClose }: { entry: GrowthEntry | nu
           <input className="input" inputMode="decimal" value={hc} onChange={(e) => setHc(e.target.value)} placeholder="49.0" />
         </label>
       </div>
+      {outOfRange && (
+        <p role="alert" className="sm" style={{ color: 'var(--warn)' }}>
+          값을 다시 확인해 주세요. 키 30~150cm · 몸무게 1~60kg · 머리둘레 25~65cm 안에서 적을 수 있어요.
+        </p>
+      )}
       {preview && (
         <div className="note" style={{ flexDirection: 'column', gap: 2 }}>
           {IND.filter((i) => preview.pct[i] !== undefined).map((i) => (

@@ -6,6 +6,7 @@ import type { RecordItem, RecordType } from '../types';
 import { Icon, Seg, Sheet } from './ui';
 
 export const toLocalInput = (ms: number) => {
+  if (!Number.isFinite(ms)) return '';
   const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
   return d.toISOString().slice(0, 16);
 };
@@ -24,16 +25,25 @@ export function QuickSheet({ onClose, onEdit }: { onClose: () => void; onEdit: (
   const ids = target === 'both' ? kids.map((k) => k.id) : [target];
   const names = (cids: string[]) =>
     cids.length === kids.length && kids.length > 1 ? '둘 다' : cids.map((id) => kids.find((k) => k.id === id)?.name).join('·');
-  const sleepingIds = ids.filter((id) => sleepingNow(records, id));
+  const sleepingIds = ids.filter((id) => sleepingNow(records, id, Date.now()));
   const sleepLabel = sleepingIds.length === 0 ? '잠' : sleepingIds.length === ids.length ? '잠 끝 (깼어요)' : '잠 시작·끝';
 
   function save(type: RecordType, cids: string[], extra: Partial<RecordItem> = {}, sleepAction?: 'start' | 'end') {
     const at = customTime ? fromLocalInput(customTime) : Date.now();
+    if (!Number.isFinite(at)) {
+      toast('기록할 시간을 다시 골라 주세요.');
+      return;
+    }
+    if (at > Date.now() + 5 * 60_000) {
+      toast('아직 오지 않은 시간은 기록할 수 없어요.');
+      return;
+    }
     if (type === 'sleep') {
       const undo: (() => void)[] = [];
       const parts: string[] = [];
       for (const id of cids) {
-        const s = sleepingNow(records, id);
+        // 깬 시간을 안 적은 오래된 잠은 건드리지 않고 새 잠으로 기록한다 (며칠짜리 잠이 생기지 않게)
+        const s = sleepingNow(records, id, Date.now());
         const name = kids.find((k) => k.id === id)?.name ?? '';
         if (s && sleepAction !== 'start') {
           store.update('records', s.id, { endAt: Math.max(at, s.at) });
@@ -90,7 +100,7 @@ export function QuickSheet({ onClose, onEdit }: { onClose: () => void; onEdit: (
         ) : (
           <label className="field grow">
             <span>기록할 시간</span>
-            <input className="input" type="datetime-local" value={customTime} onChange={(e) => setCustomTime(e.target.value)} />
+            <input className="input" type="datetime-local" value={customTime} max={toLocalInput(Date.now())} onChange={(e) => setCustomTime(e.target.value)} />
           </label>
         )}
       </div>
@@ -198,7 +208,7 @@ export function RecordEditor({ id, initial, onClose }: { id: string; initial?: R
       </label>
       <label className="field">
         <span>{form.type === 'sleep' ? '잠든 시간' : '시간'}</span>
-        <input className="input" type="datetime-local" value={toLocalInput(form.at)} onChange={(e) => set({ at: fromLocalInput(e.target.value) })} />
+        <input className="input" type="datetime-local" value={toLocalInput(form.at)} onChange={(e) => e.target.value && set({ at: fromLocalInput(e.target.value) })} />
       </label>
       {form.type === 'sleep' && (
         <label className="field">
@@ -225,7 +235,10 @@ export function RecordEditor({ id, initial, onClose }: { id: string; initial?: R
             min="34"
             max="43"
             value={form.temp ?? ''}
-            onChange={(e) => set({ temp: e.target.value ? Number(e.target.value) : null })}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              set({ temp: e.target.value && Number.isFinite(n) ? n : null });
+            }}
           />
         </label>
       )}
@@ -251,6 +264,10 @@ export function RecordEditor({ id, initial, onClose }: { id: string; initial?: R
           type="button"
           className="btn pri"
           onClick={() => {
+            if (!Number.isFinite(form.at)) {
+              toast('시간을 다시 골라 주세요.');
+              return;
+            }
             if (form.type === 'sleep' && form.endAt && form.endAt < form.at) {
               toast('깬 시간이 잠든 시간보다 빨라요.');
               return;
@@ -261,7 +278,7 @@ export function RecordEditor({ id, initial, onClose }: { id: string; initial?: R
               at: form.at,
               endAt: form.type === 'sleep' ? form.endAt ?? null : null,
               value: form.value ?? null,
-              temp: form.temp ?? null,
+              temp: form.temp && form.temp >= 30 && form.temp <= 45 ? form.temp : null,
               note: form.note ?? '',
             });
             toast('고쳤어요');

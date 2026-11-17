@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { createFamily, joinFamily, parseInvite, signInEmail, signInGoogle } from '../store/session';
 import { useData } from '../store/DataContext';
 import { Seg } from '../components/ui';
+import { toYMD } from '../lib/age';
 import { ChildFields } from './Settings';
 import type { Child, Member } from '../types';
 
@@ -114,7 +115,7 @@ export function ChildSetup() {
     { name: '', birth: '', sex: 'M', color: 'blue' },
     { name: '', birth: '', sex: 'M', color: 'orange' },
   ]);
-  const ok = list.length > 0 && list.every((c) => c.name.trim() && c.birth);
+  const ok = list.length > 0 && list.every((c) => c.name.trim() && c.birth && c.birth <= toYMD(new Date()));
   return (
     <main className="center" style={{ justifyContent: 'flex-start', paddingTop: 40 }}>
       <h1 className="big">아이 등록</h1>

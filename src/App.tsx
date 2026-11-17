@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { User } from 'firebase/auth';
 import { db, firebaseEnabled, storage } from './firebase';
 import { CloudStore, LocalStore, type Store } from './store/store';
@@ -21,7 +21,35 @@ export interface Prefs {
   big: boolean;
 }
 
+const ALL_TABS: Tab[] = ['home', 'timeline', 'growth', 'dev', 'checkups', 'settings'];
 const PKEY = 'tgn.prefs';
+
+/** 화면을 그리다 오류가 나도 흰 화면 대신 안내와 "다시 열기" 버튼을 보여준다 */
+class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main className="center">
+        <h1 className="big">화면을 여는 중 문제가 생겼어요</h1>
+        <p className="muted">기록은 지워지지 않았어요. 아래 버튼으로 다시 열어 주세요.</p>
+        <button
+          type="button"
+          className="btn pri"
+          onClick={() => {
+            history.replaceState(null, '', location.pathname);
+            location.reload();
+          }}
+        >
+          다시 열기
+        </button>
+      </main>
+    );
+  }
+}
 function loadPrefs(): Prefs {
   try {
     return { theme: 'auto', big: false, ...JSON.parse(localStorage.getItem(PKEY) || '{}') };
@@ -60,7 +88,10 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
 
 function Main({ prefs, setPrefs }: { prefs: Prefs; setPrefs: (p: Prefs) => void }) {
   const { kids, ready, family, store } = useData();
-  const readTab = () => (location.hash.slice(1) as Tab) || 'home';
+  const readTab = (): Tab => {
+    const h = location.hash.slice(1) as Tab;
+    return ALL_TABS.includes(h) ? h : 'home';
+  };
   const [tab, setTabState] = useState<Tab>(readTab());
   const [quick, setQuick] = useState(false);
   const [edit, setEdit] = useState<{ id: string; rec?: RecordItem } | null>(null);
@@ -149,7 +180,9 @@ export default function App() {
 
   return (
     <>
-      {firebaseEnabled ? <CloudBoot prefs={prefs} setPrefs={setPrefs} onToast={showToast} /> : <LocalBoot prefs={prefs} setPrefs={setPrefs} onToast={showToast} />}
+      <ErrorBoundary>
+        {firebaseEnabled ? <CloudBoot prefs={prefs} setPrefs={setPrefs} onToast={showToast} /> : <LocalBoot prefs={prefs} setPrefs={setPrefs} onToast={showToast} />}
+      </ErrorBoundary>
       <Toast t={toast} onDone={clearToast} />
     </>
   );

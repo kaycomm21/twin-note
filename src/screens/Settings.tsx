@@ -3,13 +3,26 @@ import { useRef, useState } from 'react';
 import { useData } from '../store/DataContext';
 import { inviteLink, signOut } from '../store/session';
 import type { Store } from '../store/store';
-import { toCsv } from '../lib/records';
+import { toCsv, TYPE_LABEL, validRecord } from '../lib/records';
+import { toYMD } from '../lib/age';
+import { computeGrowth } from './Growth';
 import { LMS_SOURCE } from '../lib/growth';
 import { ChildChip, Icon, Seg, Sheet, Switch, Top } from '../components/ui';
-import type { Base, Child, Col } from '../types';
+import type { Base, Child, Col, RecordType } from '../types';
 import type { Prefs } from '../App';
 
 const COLS: Col[] = ['children', 'records', 'growth', 'milestones', 'checkups'];
+
+const str = (v: unknown) => typeof v === 'string' && v.length > 0;
+const ymd = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+/** 백업 파일의 각 항목이 앱이 읽을 수 있는 모양인지 (깨진 항목은 가져오지 않는다) */
+const VALID: Record<Col, (o: Record<string, unknown>) => boolean> = {
+  children: (o) => str(o.name) && ymd(o.birth) && (o.sex === 'M' || o.sex === 'F') && (o.color === 'blue' || o.color === 'orange'),
+  records: (o) => validRecord(o),
+  growth: (o) => str(o.childId) && ymd(o.date),
+  milestones: (o) => str(o.childId) && str(o.itemId) && ['done', 'practicing', 'not_yet'].includes(String(o.status)),
+  checkups: (o) => str(o.childId) && ['checkup', 'dental', 'vaccine'].includes(String(o.kind)) && str(o.round),
+};
 
 function once<T extends Base>(store: Store, col: Col): Promise<T[]> {
   return new Promise((res) => {
@@ -36,7 +49,7 @@ export function Settings({ onBack, prefs, setPrefs }: { onBack: () => void; pref
   const [editKid, setEditKid] = useState<Child | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const pending = records.filter((r) => r.pending).length;
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = toYMD(new Date());
 
   async function exportJson() {
     const out: Record<string, unknown[]> = {};
@@ -49,7 +62,7 @@ export function Settings({ onBack, prefs, setPrefs }: { onBack: () => void; pref
     const rows = (rs as unknown as Record<string, unknown>[]).map((r) => ({
       시각: new Date(r.at as number).toLocaleString('ko-KR'),
       아이: (r.childIds as string[]).map(name).join('·'),
-      종류: r.type,
+      종류: TYPE_LABEL[r.type as RecordType] ?? r.type,
       값: r.value,
       체온: r.temp,
       끝: r.endAt ? new Date(r.endAt as number).toLocaleString('ko-KR') : '',
@@ -74,16 +87,18 @@ export function Settings({ onBack, prefs, setPrefs }: { onBack: () => void; pref
       const data = JSON.parse(await f.text());
       if (data.app !== 'twin-growth-note') throw new Error('성장노트 백업 파일이 아니에요.');
       let n = 0;
+      let skipped = 0;
       for (const c of COLS) {
-        for (const item of (data[c] ?? []) as Base[]) {
-          const { id, ...rest } = item;
-          if (typeof id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(id)) {
+        const items = Array.isArray(data[c]) ? (data[c] as Base[]) : [];
+        for (const item of items) {
+          const { id, ...rest } = item ?? ({} as Base);
+          if (typeof id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(id) && VALID[c](rest as Record<string, unknown>)) {
             store.set(c, id, rest);
             n++;
-          }
+          } else skipped++;
         }
       }
-      toast(`${n}건을 가져왔어요`);
+      toast(skipped ? `${n}건을 가져왔어요 (형식이 맞지 않는 ${skipped}건은 건너뜀)` : `${n}건을 가져왔어요`);
     } catch (e) {
       toast(e instanceof Error ? e.message : '가져오지 못했어요');
     }
@@ -213,7 +228,7 @@ export function Settings({ onBack, prefs, setPrefs }: { onBack: () => void; pref
           </button>
         )}
         <p className="foot" style={{ marginTop: 16 }}>
-          쌍둥이 성장노트 v0.1 · {store.mode === 'cloud' ? '클라우드 동기화' : '이 기기 저장'} · 성장 기준: {LMS_SOURCE}
+          쌍둥이 성장노트 v0.2 · {store.mode === 'cloud' ? '클라우드 동기화' : '이 기기 저장'} · 성장 기준: {LMS_SOURCE}
         </p>
       </main>
       {editKid && <ChildSheet child={editKid} onClose={() => setEditKid(null)} />}
@@ -222,7 +237,7 @@ export function Settings({ onBack, prefs, setPrefs }: { onBack: () => void; pref
 }
 
 export function ChildSheet({ child, onClose }: { child: Child; onClose: () => void }) {
-  const { store } = useData();
+  const { store, growth } = useData();
   const [f, setF] = useState(child);
   return (
     <Sheet title="아이 정보" onClose={onClose}>
@@ -230,9 +245,14 @@ export function ChildSheet({ child, onClose }: { child: Child; onClose: () => vo
       <button
         type="button"
         className="btn pri"
-        disabled={!f.name.trim() || !f.birth}
+        disabled={!f.name.trim() || !f.birth || f.birth > toYMD(new Date())}
         onClick={() => {
           store.update('children', child.id, { name: f.name.trim(), birth: f.birth, sex: f.sex, color: f.color });
+          // 생일·성별이 바뀌면 저장해 둔 백분위도 다시 계산한다 (홈 화면 숫자가 옛 기준으로 남지 않게)
+          if (f.birth !== child.birth || f.sex !== child.sex) {
+            const fixed = { ...child, birth: f.birth, sex: f.sex };
+            growth.filter((g) => g.childId === child.id).forEach((g) => store.update('growth', g.id, computeGrowth(fixed, g)));
+          }
           onClose();
         }}
       >
@@ -251,7 +271,7 @@ export function ChildFields<T extends Pick<Child, 'name' | 'birth' | 'sex' | 'co
       </label>
       <label className="field">
         <span>생년월일</span>
-        <input className="input" type="date" value={value.birth} onChange={(e) => onChange({ ...value, birth: e.target.value })} />
+        <input className="input" type="date" value={value.birth} max={toYMD(new Date())} onChange={(e) => onChange({ ...value, birth: e.target.value })} />
       </label>
       <Seg label="성별" value={value.sex} onChange={(v) => onChange({ ...value, sex: v })} options={[{ value: 'M', label: '남아' }, { value: 'F', label: '여아' }]} />
       <Seg

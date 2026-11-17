@@ -1,16 +1,17 @@
 // ① 쌍둥이 홈 (M1): 좌우 2분할 카드 — 마지막 기록, 최근 백분위, 이번 주 놀이
 import { useMemo, useState } from 'react';
 import { useData } from '../store/DataContext';
-import { ageLabel, toYMD } from '../lib/age';
+import { ageLabel, daysBetween, toYMD } from '../lib/age';
+import { ROUNDS } from '../lib/checkups';
 import { formatPercentile } from '../lib/growth';
-import { dayRange, hhmm, lastLine, sleepLine, TYPE_LABEL } from '../lib/records';
+import { daySummary, dayRange, dDay, duration, hhmm, lastLine, latest, relTime, sleepLine, sleepingNow, TYPE_LABEL, weekSummary } from '../lib/records';
 import { pickPlays } from '../lib/plays';
-import { ChildChips, Disclaimer, Icon, Top } from '../components/ui';
+import { ChildChip, ChildChips, Disclaimer, Icon, Top } from '../components/ui';
 import type { Child, DomainId } from '../types';
 import type { Tab } from '../App';
 
 export function Home({ go, onEdit }: { go: (t: Tab) => void; onEdit: (id: string) => void }) {
-  const { kids, records, growth, milestones, now, compareOn, store, checkups } = useData();
+  const { kids, records, growth, milestones, now, compareOn, store, checkups, toast } = useData();
   const today = toYMD(new Date(now));
   const [solo, setSolo] = useState(0);
   const shown = compareOn ? kids : kids.slice(solo, solo + 1);
@@ -24,6 +25,25 @@ export function Home({ go, onEdit }: { go: (t: Tab) => void; onEdit: (id: string
   const todays = records.filter((r) => r.at >= d0 && r.at < d1).sort((a, b) => b.at - a.at);
   const lastGrowth = (c: Child) => growth.filter((g) => g.childId === c.id).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
   const openCheckups = checkups.filter((c) => c.bookedAt && !c.doneAt && c.bookedAt >= today).sort((a, b) => (a.bookedAt! < b.bookedAt! ? -1 : 1));
+
+  const next = openCheckups[0];
+  const nextLabel = next ? (next.kind === 'vaccine' ? `${next.round} 접종` : ROUNDS.find((r) => r.id === next.round)?.label ?? '검진') : '';
+  const nextNames = next
+    ? openCheckups
+        .filter((c) => c.bookedAt === next.bookedAt && c.round === next.round)
+        .map((c) => kids.find((k) => k.id === c.childId)?.name)
+        .filter(Boolean)
+        .join('·')
+    : '';
+
+  /** 자는 중인 아이를 한 번 눌러 깨움 처리 (되돌리기 가능) */
+  const wake = (c: Child) => {
+    const s = sleepingNow(records, c.id, Date.now());
+    if (!s) return;
+    const at = Date.now();
+    store.update('records', s.id, { endAt: at });
+    toast({ text: `${c.name} 깸 · ${hhmm(at)} (${duration(at - s.at)} 잠)`, action: { label: '되돌리기', run: () => store.update('records', s.id, { endAt: null }) } });
+  };
 
   const birth = kids[0]?.birth;
   return (
@@ -63,12 +83,20 @@ export function Home({ go, onEdit }: { go: (t: Tab) => void; onEdit: (id: string
         <div className={shown.length > 1 ? 'two' : 'col'}>
           {shown.map((c, i) => {
             const g = lastGrowth(c);
+            const t = daySummary(records, c.id, d0, d1, now);
+            const sick = latest(records, c.id, ['symptom', 'med']);
+            const sickRecent = sick && now - sick.at < 24 * 3600_000 ? sick : undefined;
             return (
               <section key={c.id} className={`card kid ${c.color} col`} aria-label={c.name}>
                 <span className={`kname ${c.color}`}>{c.name}</span>
                 <div className="kv">
                   <span className="xs muted">잠</span>
                   <span className="b sm">{sleepLine(records, c.id, now)}</span>
+                  {sleepingNow(records, c.id, now) && (
+                    <button type="button" className="btn sm" style={{ marginTop: 4 }} onClick={() => wake(c)}>
+                      깼어요
+                    </button>
+                  )}
                 </div>
                 <div className="kv">
                   <span className="xs muted">식사</span>
@@ -77,6 +105,22 @@ export function Home({ go, onEdit }: { go: (t: Tab) => void; onEdit: (id: string
                 <div className="kv">
                   <span className="xs muted">배변</span>
                   <span className="b sm">{lastLine(records, c.id, ['diaper'], now)}</span>
+                </div>
+                {sickRecent && (
+                  <div className="kv">
+                    <span className="xs muted">증상·약 (24시간 안)</span>
+                    <span className="b sm">
+                      {TYPE_LABEL[sickRecent.type]}
+                      {sickRecent.value ? ` ${sickRecent.value}` : ''}
+                      {sickRecent.temp ? ` ${sickRecent.temp}℃` : ''} · {relTime(sickRecent.at, now)}
+                    </span>
+                  </div>
+                )}
+                <div className="kv">
+                  <span className="xs muted">오늘 합계</span>
+                  <span className="sm">
+                    잠 {duration(t.sleepMs)} · 식사 {t.meal} · 배변 {t.diaper}
+                  </span>
                 </div>
                 <button type="button" className="kv" style={{ background: 'none', border: 0, borderTop: '1px solid var(--ln)', textAlign: 'left', padding: '6px 0', cursor: 'pointer' }} onClick={() => go('growth')}>
                   <span className="xs muted">키 · 몸무게</span>
@@ -100,12 +144,15 @@ export function Home({ go, onEdit }: { go: (t: Tab) => void; onEdit: (id: string
             );
           })}
         </div>
-        {openCheckups[0] && (
+        {next && (
           <button type="button" className="card row between" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => go('checkups')}>
             <span className="col" style={{ gap: 0 }}>
               <span className="xs muted">다가오는 검진·접종</span>
               <span className="b sm">
-                {openCheckups[0].bookedAt} · {kids.find((k) => k.id === openCheckups[0].childId)?.name}
+                {dDay(daysBetween(today, next.bookedAt!))} · {nextLabel}
+              </span>
+              <span className="xs muted">
+                {next.bookedAt!.replace(/-/g, '.')} · {nextNames}
               </span>
             </span>
             <Icon name="right" />
@@ -139,6 +186,28 @@ export function Home({ go, onEdit }: { go: (t: Tab) => void; onEdit: (id: string
               </FragmentRow>
             ))}
           </div>
+        </section>
+        <section className="card col">
+          <span className="b">최근 7일 하루 평균</span>
+          {shown.map((c) => {
+            const w = weekSummary(records, c.id, today, now);
+            return (
+              <div key={c.id} className="col" style={{ gap: 2 }}>
+                <span className="row">
+                  <ChildChip child={c} />
+                  <span className="xs muted">{w.days ? `기록한 날 ${w.days}일` : '아직 기록이 없어요'}</span>
+                </span>
+                {w.days > 0 && (
+                  <span className="sm">
+                    잠 {duration(w.sleepMsPerDay)} · 식사 {w.mealPerDay.toFixed(1)}회 · 배변 {w.diaperPerDay.toFixed(1)}회
+                    {w.sickDays ? ` · 증상·약 ${w.sickDays}일` : ''}
+                    {w.maxTemp ? ` (최고 ${w.maxTemp}℃)` : ''}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+          <span className="xs muted">기록한 날만 평균에 넣어요. 적은 만큼만 반영되는 참고용 숫자예요.</span>
         </section>
         <Disclaimer>기록·참고용 앱이에요. 아이 건강이 걱정되면 소아청소년과나 영유아검진에서 상담하세요.</Disclaimer>
       </main>
